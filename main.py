@@ -1,10 +1,12 @@
 import asyncio
+import os
 import re
 import json
 import time
 import random
 from datetime import datetime, timedelta
 import aiosqlite
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -953,9 +955,25 @@ async def card_message_handler(event):
         await bot.send_message(ADMIN_ID, adm_note, parse_mode="HTML")
 
 
+# ================= RENDER UCHUN WEB SERVER =================
+async def handle(request):
+    return web.Response(text="Futbol Avto Post Bot ishlayapti!")
+
+
+async def start_web_server():
+    app = web.Application()
+    app.router.add_get("/", handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.environ.get("PORT", 10000))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
+
 # ================= ISHGA TUSHIRISH =================
 async def main():
     await init_db()
+    await start_web_server()
     await userbot.start()
     ub_me = await userbot.get_me()
     print(f"✅ Userbot ulangan: {ub_me.first_name} (ID: {ub_me.id}, bot={ub_me.bot}, premium={getattr(ub_me, 'premium', False)})")
