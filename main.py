@@ -64,7 +64,7 @@ EMOJI_SEND      = "5971961886885813704"  # telegram samolyot
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 
-# Bitta userbot: ham @CardXabarBot o'qiydi, ham Premium emojili post tashlaydi
+# Bitta userbot: ham @CardXabarBot o'qiydi, ham Premium emojili post va pechat tashlaydi
 userbot = TelegramClient("card_session", API_ID, API_HASH)
 
 
@@ -92,9 +92,7 @@ async def init_db():
                 sub_until INTEGER DEFAULT 0,
                 extra_channels INTEGER DEFAULT 0,
                 trial_used INTEGER DEFAULT 0,
-                sub_plan TEXT DEFAULT '',
-                pechat_text TEXT DEFAULT '',
-                pechat_enabled INTEGER DEFAULT 0
+                sub_plan TEXT DEFAULT ''
             )
         """)
         await db.execute("""
@@ -102,7 +100,10 @@ async def init_db():
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER,
                 channel_id INTEGER,
-                title TEXT
+                title TEXT,
+                pechat_text TEXT DEFAULT '',
+                pechat_entities TEXT DEFAULT '',
+                pechat_enabled INTEGER DEFAULT 0
             )
         """)
         await db.execute("""
@@ -141,8 +142,9 @@ async def init_db():
         for col_def in [
             "ALTER TABLE users ADD COLUMN trial_used INTEGER DEFAULT 0",
             "ALTER TABLE users ADD COLUMN sub_plan TEXT DEFAULT ''",
-            "ALTER TABLE users ADD COLUMN pechat_text TEXT DEFAULT ''",
-            "ALTER TABLE users ADD COLUMN pechat_enabled INTEGER DEFAULT 0",
+            "ALTER TABLE channels ADD COLUMN pechat_text TEXT DEFAULT ''",
+            "ALTER TABLE channels ADD COLUMN pechat_entities TEXT DEFAULT ''",
+            "ALTER TABLE channels ADD COLUMN pechat_enabled INTEGER DEFAULT 0",
             "ALTER TABLE posts ADD COLUMN msg_type TEXT",
             "ALTER TABLE posts ADD COLUMN text_content TEXT",
             "ALTER TABLE posts ADD COLUMN entities_json TEXT",
@@ -187,7 +189,7 @@ def main_menu(user_id: int = 0):
             KeyboardButton(text="Yuborilganlarni o‘chirish", style="danger", icon_custom_emoji_id=EMOJI_TRASH),
         ],
         [
-            KeyboardButton(text="Avto-Pechat", style="primary", icon_custom_emoji_id=EMOJI_CHECK),
+            KeyboardButton(text="Avto-Imzo (Pechat)", style="primary", icon_custom_emoji_id=EMOJI_CHECK),
             KeyboardButton(text="Obuna / To‘lov", style="success", icon_custom_emoji_id=EMOJI_STAR),
         ],
         [
@@ -246,7 +248,7 @@ async def cmd_start(message: Message, state: FSMContext):
 
         if not row:
             await db.execute(
-                "INSERT INTO users (user_id, sub_until, extra_channels, trial_used, sub_plan, pechat_enabled) VALUES (?, ?, 0, 1, ?, 1)",
+                "INSERT INTO users (user_id, sub_until, extra_channels, trial_used, sub_plan) VALUES (?, ?, 0, 1, ?)",
                 (user_id, trial_until, f"Bepul sinov ({TRIAL_DAYS} kun)")
             )
             await db.commit()
@@ -259,7 +261,7 @@ async def cmd_start(message: Message, state: FSMContext):
             current_until = row[0] or 0
             new_until = max(current_until, trial_until)
             await db.execute(
-                "UPDATE users SET sub_until = ?, trial_used = 1, sub_plan = ?, pechat_enabled = 1 WHERE user_id = ?",
+                "UPDATE users SET sub_until = ?, trial_used = 1, sub_plan = ? WHERE user_id = ?",
                 (new_until, f"Bepul sinov ({TRIAL_DAYS} kun)", user_id)
             )
             await db.commit()
@@ -270,7 +272,7 @@ async def cmd_start(message: Message, state: FSMContext):
             )
 
     await message.answer(
-        f"⚽️ <b>Futbol kanallar uchun avto-post va avto-pechat botga xush kelibsiz!</b>\n\n"
+        f"⚽️ <b>Futbol kanallar uchun avto-post va avto-imzo botga xush kelibsiz!</b>\n\n"
         f"{gift_text}"
         f"💎 <b>Yangi arzonlashtirilgan tariflar ({FREE_CHANNELS_LIMIT} tagacha kanal bepul):</b>\n"
         f"• 2 kunlik tarif: <b>10 000 so‘m</b>\n"
@@ -279,7 +281,7 @@ async def cmd_start(message: Message, state: FSMContext):
         f"• 10 kunlik tarif: <b>40 000 so‘m</b>\n"
         f"• 1 oylik tarif (30 kun): <b>100 000 so‘m</b>\n\n"
         f"• 6-kanaldan boshlab har biri: <b>{EXTRA_CHANNEL_PRICE:,} so‘m</b>\n"
-        f"• <b>Avto-Pechat</b> funksiyasi — <b>butunlay BEPUL!</b> (begona havolali reklamalarga tegmaydi)\n"
+        f"• <b>Avto-Imzo (Pechat)</b> funksiyasi — <b>butunlay BEPUL!</b> (har bir kanalga alohida + Premium emoji)\n"
         f"• 10 xil post (Premium emojilar saqlanadi)\n"
         f"• Yuborilgan postlarni bitta tugma bilan o‘chirish\n\n"
         f"Kerakli bo‘limni tanlang:",
@@ -297,14 +299,14 @@ async def cmd_help(message: Message, state: FSMContext):
         "<b>1-qadam: Kanalni ulash («Kanal qo‘shish»)</b>\n"
         "• Botni kanalingizga <b>admin</b> qiling va quyidagi huquqlarni yoqing:\n"
         "   ✅ <b>Xabar yuborish</b>\n"
-        "   ✅ <b>Xabarlarni tahrirlash</b> (Avto-Pechat qo‘shish uchun)\n"
+        "   ✅ <b>Xabarlarni tahrirlash</b> (Avto-Imzo qo‘shish uchun)\n"
         "   ✅ <b>Xabarlarni o‘chirish</b> (faqat bot yuborgan postlarni tozalash uchun)\n"
         "   ✅ <b>Yangi adminlar qo‘shish</b> (Premium texnik profil uchun)\n"
         "   ✅ <b>Taklif havolalari</b> (yopiq kanallar uchun)\n"
         "• «Kanal qo‘shish» tugmasini bosib kanallaringizdan xabar uzating.\n\n"
-        "<b>2-qadam: Avto-Pechat (butunlay BEPUL)</b>\n"
-        "• Asosiy menyudan <b>«Avto-Pechat»</b> bo‘limiga kiring va pechat matningizni yozing.\n"
-        "• Bot kanalingizga chiqqan har bir yangi post tagiga pechat qo‘shadi.\n"
+        "<b>2-qadam: Avto-Imzo / Pechat (butunlay BEPUL)</b>\n"
+        "• Asosiy menyudan <b>«Avto-Imzo (Pechat)»</b> bo‘limiga kiring va kerakli kanalni tanlang.\n"
+        "• Har bir kanalga o‘zining alohida imzosini (Premium emojilar bilan) qo‘ying.\n"
         "• Agar post ichida begona havola (reklama) bo‘lsa, unga tegmaydi!\n\n"
         "<b>3-qadam: Avto-post</b>\n"
         "• «Post qo‘shish» orqali 10 tagacha post saqlang va «Avto-postni boshlash» ni bosing.\n\n"
@@ -316,15 +318,22 @@ async def cmd_help(message: Message, state: FSMContext):
     )
 
 
-# ================= AVTO-PECHAT MENYUSI (BUTUNLAY BEPUL) =================
-def pechat_inline_menu(is_enabled: bool):
-    toggle_text = "Pauza qilish (o‘chirib turish)" if is_enabled else "Yoqish"
+# ================= YORDAMCHI: ENTITYLARNI SAQLASH =================
+def entities_to_json(entities) -> str:
+    if not entities:
+        return ""
+    return json.dumps([e.model_dump(mode="json") for e in entities])
+
+
+# ================= AVTO-IMZO (PECHAT) MENYUSI =================
+def pechat_channel_menu(ch_db_id: int, is_enabled: bool):
+    toggle_text = "Pauza qilish" if is_enabled else "Yoqish"
     toggle_style = "danger" if is_enabled else "success"
     return InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(
-                text="Pechat matnini qo‘shish / tahrirlash",
-                callback_data="pechat_edit",
+                text="Imzo (pechat) qo‘shish / tahrirlash",
+                callback_data=f"pch_edit_{ch_db_id}",
                 style="primary",
                 icon_custom_emoji_id=EMOJI_POST
             )
@@ -332,52 +341,120 @@ def pechat_inline_menu(is_enabled: bool):
         [
             InlineKeyboardButton(
                 text=toggle_text,
-                callback_data="pechat_toggle",
+                callback_data=f"pch_toggle_{ch_db_id}",
                 style=toggle_style,
                 icon_custom_emoji_id=EMOJI_CHECK if not is_enabled else EMOJI_CANCEL
             ),
             InlineKeyboardButton(
-                text="Pechatni o‘chirish",
-                callback_data="pechat_clear",
+                text="Imzoni o‘chirish",
+                callback_data=f"pch_clear_{ch_db_id}",
                 style="danger",
                 icon_custom_emoji_id=EMOJI_TRASH
             ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="⬅️ Kanallar ro‘yxatiga qaytish",
+                callback_data="pch_back",
+                style="primary"
+            )
         ]
     ])
 
 
-@dp.message(F.text == "Avto-Pechat")
+async def send_pechat_channels_list(target, user_id: int, edit: bool = False):
+    async with aiosqlite.connect(DB_NAME) as db:
+        rows = await (await db.execute(
+            "SELECT id, title, pechat_enabled, pechat_text FROM channels WHERE user_id = ?",
+            (user_id,)
+        )).fetchall()
+
+    if not rows:
+        text = (
+            "🔖 <b>Avto-Imzo (Pechat) nima?</b>\n"
+            "Kanalingizga qanday post tashlasangiz ham, bot uning eng tagiga kanalingiz nomi va havolasini o‘zi avtomatik qo‘shib qo‘yadi (butunlay BEPUL).\n\n"
+            "❗️ Ishlatish uchun avval <b>«Kanal qo‘shish»</b> orqali kamida 1 ta kanal ulang."
+        )
+        if edit:
+            return await target.edit_text(text, parse_mode="HTML")
+        return await target.answer(text, reply_markup=main_menu(user_id), parse_mode="HTML")
+
+    buttons = []
+    for db_id, title, enabled, ptext in rows:
+        status_icon = "🟢" if (enabled and ptext) else "⚪️"
+        buttons.append([
+            InlineKeyboardButton(
+                text=f"{status_icon} {title}",
+                callback_data=f"pch_select_{db_id}",
+                style="primary"
+            )
+        ])
+
+    text = (
+        "🔖 <b>Avto-Imzo (Pechat) — Kanal tanlang</b>\n\n"
+        "💡 <b>Bu nima?</b>\n"
+        "Kanalingizga chiqqan har bir yangi post (rasm, video, matn) tagiga o‘zingiz kiritgan imzo/havolani avtomatik qo‘shadi.\n"
+        "<i>Masalan: «👉 @JonimFutbolim — tezkor yangiliklar!»</i>\n\n"
+        "• Tarif: <b>🎁 Butunlay BEPUL</b>\n"
+        "• <b>Premium emojilar</b> bilan ham ishlaydi\n"
+        "• Begona havolali reklamalarga tegmaydi\n\n"
+        "Sozlash uchun kanalni tanlang:"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=buttons)
+    if edit:
+        await target.edit_text(text, reply_markup=kb, parse_mode="HTML")
+    else:
+        await target.answer(text, reply_markup=kb, parse_mode="HTML")
+
+
+@dp.message(F.text.in_(["Avto-Imzo (Pechat)", "Avto-Pechat"]))
 async def show_pechat_menu(message: Message, state: FSMContext):
     await state.clear()
-    user_id = message.from_user.id
+    await send_pechat_channels_list(message, message.from_user.id, edit=False)
+
+
+@dp.callback_query(F.data == "pch_back")
+async def pechat_back_to_list(call: CallbackQuery):
+    await send_pechat_channels_list(call.message, call.from_user.id, edit=True)
+
+
+@dp.callback_query(F.data.startswith("pch_select_"))
+async def pechat_select_channel(call: CallbackQuery):
+    ch_db_id = int(call.data.replace("pch_select_", ""))
+    user_id = call.from_user.id
+
     async with aiosqlite.connect(DB_NAME) as db:
         row = await (await db.execute(
-            "SELECT pechat_text, pechat_enabled FROM users WHERE user_id = ?",
-            (user_id,)
+            "SELECT title, pechat_text, pechat_enabled FROM channels WHERE id = ? AND user_id = ?",
+            (ch_db_id, user_id)
         )).fetchone()
 
-    pechat_text = (row[0] if row and row[0] else "")
-    is_enabled = bool(row[1]) if row else False
-    status_line = "🟢 <b>Yoqilgan</b>" if is_enabled else "🔴 <b>Pauzada (o‘chiq)</b>"
-    preview = pechat_text if pechat_text else "<i>Hali pechat matni kiritilmagan</i>"
+    if not row:
+        return await call.answer("Kanal topilmadi.", show_alert=True)
 
-    await message.answer(
-        f"🔖 <b>Avto-Pechat boshqaruv paneli</b>\n\n"
-        f"• Tarif: <b>🎁 Butunlay BEPUL (cheksiz)</b>\n"
-        f"• Pechat rejimi: {status_line}\n\n"
-        f"📝 <b>Hozirgi pechat matni:</b>\n{preview}\n\n"
-        f"ℹ️ <i>Begona havola (<code>http</code>, <code>t.me</code>, <code>@</code>) bor postlarga pechat qo‘yilmaydi.</i>",
-        reply_markup=pechat_inline_menu(is_enabled),
+    title, ptext, penabled = row
+    is_enabled = bool(penabled)
+    status_line = "🟢 <b>Yoqilgan</b>" if is_enabled else "🔴 <b>Pauzada (o‘chiq)</b>"
+    preview = ptext if ptext else "<i>Hali imzo (pechat) kiritilmagan</i>"
+
+    await call.message.edit_text(
+        f"🔖 <b>Kanal: {title}</b>\n\n"
+        f"• Holati: {status_line}\n\n"
+        f"📝 <b>Hozirgi imzo (pechat) matni:</b>\n{preview}\n\n"
+        f"ℹ️ <i>Begona havola (<code>http</code>, <code>t.me</code>, <code>@</code>) bor postlarga imzo qo‘yilmaydi.</i>",
+        reply_markup=pechat_channel_menu(ch_db_id, is_enabled),
         parse_mode="HTML"
     )
 
 
-@dp.callback_query(F.data == "pechat_edit")
+@dp.callback_query(F.data.startswith("pch_edit_"))
 async def pechat_edit_start(call: CallbackQuery, state: FSMContext):
+    ch_db_id = int(call.data.replace("pch_edit_", ""))
     await state.set_state(BotStates.set_pechat_text)
+    await state.update_data(pechat_ch_db_id=ch_db_id)
     await call.message.answer(
-        "✍️ Kanal postlari tagiga avtomatik qo‘shiladigan <b>pechat matnini</b> yuboring.\n"
-        "<i>(Masalan: @JonimFutbolim — eng so‘nggi futbol yangiliklari!)</i>",
+        "✍️ Ushbu kanal postlari tagiga qo‘shiladigan <b>imzo (pechat) matnini</b> yuboring.\n"
+        "<i>(Premium emojilar ham qo‘llab-quvvatlanadi!)</i>",
         reply_markup=cancel_menu(),
         parse_mode="HTML"
     )
@@ -386,49 +463,68 @@ async def pechat_edit_start(call: CallbackQuery, state: FSMContext):
 @dp.message(BotStates.set_pechat_text)
 async def pechat_edit_save(message: Message, state: FSMContext):
     if not message.text:
-        return await message.answer("❌ Iltimos, faqat matn yuboring.")
+        return await message.answer("❌ Iltimos, faqat matn (yoki Premium emojili matn) yuboring.")
+
+    data = await state.get_data()
+    ch_db_id = data.get("pechat_ch_db_id")
     user_id = message.from_user.id
-    text = message.text.strip()
+
+    pechat_html = message.html_text.strip()
+    entities_raw = entities_to_json(message.entities)
 
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,))
-        await db.execute("UPDATE users SET pechat_text = ?, pechat_enabled = 1 WHERE user_id = ?", (text, user_id))
+        await db.execute(
+            "UPDATE channels SET pechat_text = ?, pechat_entities = ?, pechat_enabled = 1 WHERE id = ? AND user_id = ?",
+            (pechat_html, entities_raw, ch_db_id, user_id)
+        )
         await db.commit()
 
     await state.clear()
     await message.answer(
-        f"✅ <b>Pechat matni saqlandi va yoqildi!</b>\n\n{text}",
+        f"✅ <b>Avto-Imzo (Pechat) saqlandi va yoqildi!</b>\n\n{pechat_html}",
         reply_markup=main_menu(user_id),
         parse_mode="HTML"
     )
 
 
-@dp.callback_query(F.data == "pechat_toggle")
+@dp.callback_query(F.data.startswith("pch_toggle_"))
 async def pechat_toggle(call: CallbackQuery):
+    ch_db_id = int(call.data.replace("pch_toggle_", ""))
     user_id = call.from_user.id
+
     async with aiosqlite.connect(DB_NAME) as db:
         row = await (await db.execute(
-            "SELECT pechat_text, pechat_enabled FROM users WHERE user_id = ?", (user_id,)
+            "SELECT pechat_text, pechat_enabled FROM channels WHERE id = ? AND user_id = ?",
+            (ch_db_id, user_id)
         )).fetchone()
         if not row or not row[0]:
-            return await call.answer("Avval pechat matnini qo‘shing!", show_alert=True)
+            return await call.answer("Avval imzo matnini qo‘shing!", show_alert=True)
         new_state = 0 if row[1] else 1
-        await db.execute("UPDATE users SET pechat_enabled = ? WHERE user_id = ?", (new_state, user_id))
+        await db.execute(
+            "UPDATE channels SET pechat_enabled = ? WHERE id = ? AND user_id = ?",
+            (new_state, ch_db_id, user_id)
+        )
         await db.commit()
 
     state_word = "yoqildi 🟢" if new_state else "pauzaga qo‘yildi 🔴"
-    await call.answer(f"Avto-Pechat {state_word}", show_alert=True)
-    await call.message.edit_reply_markup(reply_markup=pechat_inline_menu(bool(new_state)))
+    await call.answer(f"Avto-Imzo {state_word}", show_alert=True)
+    await call.message.edit_reply_markup(reply_markup=pechat_channel_menu(ch_db_id, bool(new_state)))
 
 
-@dp.callback_query(F.data == "pechat_clear")
+@dp.callback_query(F.data.startswith("pch_clear_"))
 async def pechat_clear(call: CallbackQuery):
+    ch_db_id = int(call.data.replace("pch_clear_", ""))
     user_id = call.from_user.id
+
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("UPDATE users SET pechat_text = '', pechat_enabled = 0 WHERE user_id = ?", (user_id,))
+        await db.execute(
+            "UPDATE channels SET pechat_text = '', pechat_entities = '', pechat_enabled = 0 WHERE id = ? AND user_id = ?",
+            (ch_db_id, user_id)
+        )
         await db.commit()
-    await call.answer("Pechat matni o‘chirildi!", show_alert=True)
-    await call.message.edit_text("🗑 Pechat matni o‘chirildi va avto-pechat to‘xtatildi.")
+
+    await call.answer("Ushbu kanal imzosi o‘chirildi!", show_alert=True)
+    await send_pechat_channels_list(call.message, user_id, edit=True)
 
 
 # ================= OBUNA VA AVTO-TO‘LOV =================
@@ -441,7 +537,7 @@ async def show_sub(message: Message, state: FSMContext):
             "👑 <b>Siz admin (VIP) siz!</b>\n\n"
             "• Obuna muddati: <b>Cheksiz</b>\n"
             "• Kanal limiti: <b>Cheksiz</b>\n"
-            "• Avto-Pechat: <b>Cheksiz (bepul)</b>",
+            "• Avto-Imzo (Pechat): <b>Cheksiz (bepul)</b>",
             reply_markup=main_menu(user_id),
             parse_mode="HTML"
         )
@@ -489,7 +585,7 @@ async def show_sub(message: Message, state: FSMContext):
     await message.answer(
         f"{status_text}\n"
         f"Jami kanal limiti: <b>{FREE_CHANNELS_LIMIT + extra} ta</b> ({FREE_CHANNELS_LIMIT} tekin + {extra} qo‘shimcha)\n\n"
-        f"Obuna (avto-post) uzaytirish uchun pastdan tanlang <i>(Avto-Pechat barcha uchun bepul)</i>:",
+        f"Obuna (avto-post) uzaytirish uchun pastdan tanlang <i>(Avto-Imzo barcha uchun bepul)</i>:",
         reply_markup=kb,
         parse_mode="HTML"
     )
@@ -571,7 +667,7 @@ async def auto_promote_userbot(ch_id: int) -> tuple[bool, str]:
             user_id=ub_id,
             can_manage_chat=False,
             can_post_messages=True,
-            can_edit_messages=False,
+            can_edit_messages=True,  # Premium emojili Avto-Imzo (Pechat) uchun kerak!
             can_delete_messages=True,
             can_manage_video_chats=False,
             can_restrict_members=False,
@@ -619,7 +715,7 @@ async def add_channel_start(message: Message, state: FSMContext):
     await message.answer(
         "1. Botni kanalingizga <b>admin</b> qiling va quyidagi huquqlarni yoqing:\n"
         "   • ✅ <b>Xabar yuborish</b>\n"
-        "   • ✅ <b>Xabarlarni tahrirlash</b> (Avto-Pechat uchun)\n"
+        "   • ✅ <b>Xabarlarni tahrirlash</b> (Avto-Imzo uchun)\n"
         "   • ✅ <b>Xabarlarni o‘chirish</b>\n"
         "   • ✅ <b>Yangi adminlar qo‘shish</b>\n"
         "   • ✅ <b>Taklif havolalari</b>\n\n"
@@ -728,7 +824,7 @@ async def delete_channel(call: CallbackQuery):
     )
 
 
-# ================= KANAL POSTLARIGA AVTO-PECHAT QO‘YISH (BEPUL) =================
+# ================= KANAL POSTLARIGA AVTO-IMZO (PECHAT) QO‘YISH =================
 def has_foreign_link(text: str) -> bool:
     if not text:
         return False
@@ -740,45 +836,42 @@ async def auto_add_pechat(message: Message):
     ch_id = message.chat.id
 
     async with aiosqlite.connect(DB_NAME) as db:
-        cur = await db.execute("""
-            SELECT u.pechat_text, u.pechat_enabled
-            FROM channels c
-            JOIN users u ON c.user_id = u.user_id
-            WHERE c.channel_id = ?
-            LIMIT 1
-        """, (ch_id,))
-        row = await cur.fetchone()
+        row = await (await db.execute(
+            "SELECT pechat_text, pechat_enabled FROM channels WHERE channel_id = ? LIMIT 1",
+            (ch_id,)
+        )).fetchone()
 
     if not row:
         return
 
-    pechat_text, pechat_enabled = row
-    if not pechat_enabled or not pechat_text:
+    pechat_html, pechat_enabled = row
+    if not pechat_enabled or not pechat_html:
         return
 
-    orig_text = message.text or message.caption or ""
-    if has_foreign_link(orig_text):
-        return
-    if pechat_text in orig_text:
+    plain_orig = message.text or message.caption or ""
+    if has_foreign_link(plain_orig):
         return
 
-    new_text = f"{orig_text}\n\n{pechat_text}" if orig_text else pechat_text
+    orig_html = message.html_text or ""
+    if pechat_html in orig_html:
+        return
+
+    new_html = f"{orig_html}\n\n{pechat_html}" if orig_html else pechat_html
     try:
-        if message.text:
-            await bot.edit_message_text(chat_id=ch_id, message_id=message.message_id, text=new_text, disable_web_page_preview=True)
-        else:
-            await bot.edit_message_caption(chat_id=ch_id, message_id=message.message_id, caption=new_text)
+        # Premium emojilar ishlashi uchun userbot orqali HTML formatda tahrirlaymiz
+        await userbot.edit_message(ch_id, message.message_id, new_html, parse_mode="html", link_preview=False)
     except Exception as e:
-        print(f"[AVTO-PECHAT] Xato ({ch_id}, {message.message_id}): {e}")
+        print(f"[AVTO-IMZO USERBOT] Xato ({ch_id}, {message.message_id}): {e}")
+        try:
+            if message.text:
+                await bot.edit_message_text(chat_id=ch_id, message_id=message.message_id, text=new_html, parse_mode="HTML", disable_web_page_preview=True)
+            else:
+                await bot.edit_message_caption(chat_id=ch_id, message_id=message.message_id, caption=new_html, parse_mode="HTML")
+        except Exception as e2:
+            print(f"[AVTO-IMZO BOT] Xato ({ch_id}, {message.message_id}): {e2}")
 
 
 # ================= POST QO‘SHISH VA TOZALASH =================
-def entities_to_json(entities) -> str:
-    if not entities:
-        return ""
-    return json.dumps([e.model_dump(mode="json") for e in entities])
-
-
 @dp.message(F.text == "Post qo‘shish (10 tagacha)")
 async def add_post_start(message: Message, state: FSMContext):
     await state.clear()
@@ -890,7 +983,7 @@ async def delete_sent_posts(message: Message, state: FSMContext):
     await status_msg.edit_text(f"✅ Tozalash yakunlandi!\n🗑 O‘chirildi: <b>{deleted_count} / {len(rows)} ta</b> post.", parse_mode="HTML")
 
 
-# ================= AVTO-POSTNI BOSHLASH =================
+# ================= AVTO-POSTNI BOSHLASH (TUSHUNTIRISH BILAN) =================
 @dp.message(F.text == "Avto-postni boshlash")
 async def start_broadcast_menu(message: Message, state: FSMContext):
     await state.clear()
@@ -900,13 +993,32 @@ async def start_broadcast_menu(message: Message, state: FSMContext):
         p_count = (await (await db.execute("SELECT COUNT(*) FROM posts WHERE user_id = ?", (user_id,))).fetchone())[0]
         c_count = (await (await db.execute("SELECT COUNT(*) FROM channels WHERE user_id = ?", (user_id,))).fetchone())[0]
 
+    info_header = (
+        "🚀 <b>Avto-Post nima?</b>\n"
+        "Siz saqlagan postlarni (10 tagacha) belgilangan vaqt oralig‘ida barcha kanallaringizga <b>o‘zi avtomatik tashlab turadi</b>.\n"
+        "<i>• Premium emojilar asl holicha saqlanadi.\n"
+        "• Xohlasangiz yangisi tushganda eskisi o‘chib boradi.</i>\n\n"
+    )
+
     if user_id != ADMIN_ID and (not u_row or u_row[0] < int(time.time())):
-        return await message.answer("❌ Obunangiz tugagan! «Obuna / To‘lov» dan uzaytiring.", reply_markup=main_menu(user_id))
+        return await message.answer(
+            info_header + "❌ Obunangiz tugagan! «Obuna / To‘lov» bo‘limidan uzaytiring.",
+            reply_markup=main_menu(user_id),
+            parse_mode="HTML"
+        )
     if c_count == 0 or p_count == 0:
-        return await message.answer("❌ Avval kamida 1 ta kanal va 1 ta post qo‘shing!", reply_markup=main_menu(user_id))
+        return await message.answer(
+            info_header + "❌ Boshlash uchun avval kamida <b>1 ta kanal</b> va <b>1 ta post</b> qo‘shing!",
+            reply_markup=main_menu(user_id),
+            parse_mode="HTML"
+        )
 
     await state.set_state(BotStates.set_interval)
-    await message.answer("⏱ Postlar necha <b>daqiqa</b> oralig‘ida tashlansin? (masalan: <code>5</code>)", reply_markup=cancel_menu(), parse_mode="HTML")
+    await message.answer(
+        info_header + "⏱ Postlar necha <b>daqiqa</b> oralig‘ida tashlansin? (masalan: <code>5</code>)",
+        reply_markup=cancel_menu(),
+        parse_mode="HTML"
+    )
 
 
 @dp.message(BotStates.set_interval)
@@ -1136,7 +1248,7 @@ async def adm_give_sub_finish(message: Message, state: FSMContext):
         base_time = u_row[0] if u_row and u_row[0] > now else now
         new_until = base_time + (days * 24 * 60 * 60)
         await db.execute(
-            "INSERT INTO users (user_id, sub_until, trial_used, sub_plan, pechat_enabled) VALUES (?, ?, 1, ?, 1) "
+            "INSERT INTO users (user_id, sub_until, trial_used, sub_plan) VALUES (?, ?, 1, ?) "
             "ON CONFLICT(user_id) DO UPDATE SET sub_until = ?, sub_plan = ?",
             (target_id, new_until, plan_label, new_until, plan_label)
         )
@@ -1236,8 +1348,8 @@ async def card_message_handler(event):
             base_time = u_row[0] if u_row and u_row[0] > now else now
             new_until = base_time + (days * 24 * 60 * 60)
             await db.execute(
-                "INSERT INTO users (user_id, sub_until, trial_used, sub_plan, pechat_enabled) VALUES (?, ?, 1, ?, 1) "
-                "ON CONFLICT(user_id) DO UPDATE SET sub_until = ?, sub_plan = ?, pechat_enabled = 1",
+                "INSERT INTO users (user_id, sub_until, trial_used, sub_plan) VALUES (?, ?, 1, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET sub_until = ?, sub_plan = ?",
                 (user_id, new_until, plan_name, new_until, plan_name)
             )
             left_dt = datetime.fromtimestamp(new_until).strftime("%d.%m.%Y %H:%M")
