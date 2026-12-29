@@ -74,6 +74,7 @@ class BotStates(StatesGroup):
     set_interval = State()
     set_count = State()
     set_start_time = State()
+    set_auto_delete = State()
     admin_give_sub_id = State()
     admin_give_sub_days = State()
     admin_give_ch = State()
@@ -110,6 +111,15 @@ async def init_db():
                 text_content TEXT,
                 entities_json TEXT,
                 file_id TEXT
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS sent_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                channel_id INTEGER,
+                message_id INTEGER,
+                sent_at INTEGER
             )
         """)
         await db.execute("""
@@ -168,9 +178,10 @@ def main_menu(user_id: int = 0):
         ],
         [
             KeyboardButton(text="Avto-postni boshlash", style="success", icon_custom_emoji_id=EMOJI_SEND),
-            KeyboardButton(text="Obuna / To‘lov", style="primary", icon_custom_emoji_id=EMOJI_STAR),
+            KeyboardButton(text="Yuborilganlarni o‘chirish", style="danger", icon_custom_emoji_id=EMOJI_TRASH),
         ],
         [
+            KeyboardButton(text="Obuna / To‘lov", style="primary", icon_custom_emoji_id=EMOJI_STAR),
             KeyboardButton(text="Qanday ishlaydi?", style="primary", icon_custom_emoji_id=EMOJI_INFO),
         ]
     ]
@@ -259,7 +270,8 @@ async def cmd_start(message: Message, state: FSMContext):
         f"• 1 oylik tarif: <b>290 000 so‘m</b>\n\n"
         f"• 6-kanaldan boshlab har biri: <b>{EXTRA_CHANNEL_PRICE:,} so‘m</b>\n"
         f"• 10 xil post (Premium emojilar saqlanadi, 'uzatilgan' yozuvi chiqmaydi)\n"
-        f"• 30 tagacha xabar avtomatik tashlash\n\n"
+        f"• 30 tagacha xabar avtomatik tashlash\n"
+        f"• Yuborilgan postlarni bitta tugma bilan o‘chirish yoki avto-o‘chirish\n\n"
         f"🔒 <i>0 dan to‘liq qo‘llanmani ko‘rish uchun /yordam tugmasini bosing.</i>\n\n"
         f"Kerakli bo‘limni tanlang:",
         reply_markup=main_menu(user_id),
@@ -275,11 +287,12 @@ async def cmd_help(message: Message, state: FSMContext):
         "📖 <b>Botdan 0 dan foydalanish qo‘llanmasi</b>\n\n"
         "<b>1-qadam: Kanalni ulash («Kanal qo‘shish»)</b>\n"
         "• Botni kanalingizga <b>admin</b> qilib qo‘shing.\n"
-        "• Faqat mana shu 3 ta huquqni yoqing:\n"
+        "• Faqat mana shu 4 ta huquqni yoqing:\n"
         "   ✅ <b>Xabar yuborish</b>\n"
+        "   ✅ <b>Xabarlarni o‘chirish</b> (faqat bot yuborgan postlarni tozalash uchun)\n"
         "   ✅ <b>Yangi adminlar qo‘shish</b> (Premium texnik profilni avtomatik ulash uchun)\n"
         "   ✅ <b>Taklif havolalari</b> (yopiq kanallar uchun)\n"
-        "   ❌ <i>Qolgan barcha huquqlarni (o‘chirish, tahrirlash, bloklash) o‘chirib qo‘ying!</i>\n"
+        "   ❌ <i>Qolgan barcha huquqlarni (tahrirlash, bloklash) o‘chirib qo‘ying!</i>\n"
         "• Botda <b>«Kanal qo‘shish»</b> tugmasini bosing va kanallaringizdan xabarlarni ketma-ket uzating (forward).\n"
         "• Tugatgach pastdan <b>«Bekor qilish»</b> ni bosing.\n\n"
         "<b>2-qadam: Post tayyorlash («Post qo‘shish (10 tagacha)»)</b>\n"
@@ -290,17 +303,18 @@ async def cmd_help(message: Message, state: FSMContext):
         "• Oraliq vaqtni daqiqada yozing (masalan: <code>5</code>).\n"
         "• Jami nechta xabar tashlashni yozing (1 dan 30 gacha).\n"
         "• Boshlanish vaqtini yozing: hozir boshlash uchun <code>0</code> yoki aniq vaqt (masalan: <code>21:30</code>).\n"
-        "• Tayyor! Bot barcha ulangan kanallaringizga postlarni <b>'uzatilgan' yozuvisiz</b> va Premium emojilari bilan avtomatik tashlaydi.\n\n"
-        "<b>4-qadam: Obuna va kanallar («Obuna / To‘lov»)</b>\n"
+        "• Oxirida <b>avto-o‘chirish</b> rejimini tanlaysiz (eskisini o‘chirib yangisini tashlash yoki barchasini qoldirish).\n\n"
+        "<b>4-qadam: Yuborilgan postlarni bittada o‘chirish</b>\n"
+        "• Asosiy menyudagi <b>«Yuborilganlarni o‘chirish»</b> tugmasini bosing — bot barcha kanallarga o‘zi tashlagan postlarni bittada tozalaydi.\n\n"
+        "<b>5-qadam: Obuna va kanallar («Obuna / To‘lov»)</b>\n"
         "• Yangi kirganlarga <b>3 kunlik bepul</b> sinov beriladi.\n"
         "• Tariflar: 3 kun (30 000), 6 kun (50 000), 10 kun (90 000), 1 oy (290 000).\n"
         "• 5 tagacha kanal — <b>bepul</b>.\n"
-        "• 6-kanaldan boshlab har biri — <b>1 000 so‘m</b>.\n"
-        "• To‘lov ko‘rsatilgan aniq summada qilinishi bilan bot avtomatik faollashtiradi.\n\n"
+        "• 6-kanaldan boshlab har biri — <b>1 000 so‘m</b>.\n\n"
         "🔒 <b>Xavfsizlik va texnik profil haqida:</b>\n"
         "Oddiy botlar kanallarga Premium emojilarni yubora olmagani uchun, bot maxsus <b>Premium texnik profilni</b> "
-        "kanalingizga avtomatik ulaydi va unga <b>FAQAT xabar yuborish</b> huquqini beradi. "
-        "Kanal ma'lumotlari, eski postlar va obunachilarga umuman teginilmaydi.",
+        "kanalingizga avtomatik ulaydi va unga <b>FAQAT xabar yuborish va o‘chirish</b> huquqini beradi. "
+        "Kanalning eski postlari va obunachilariga umuman teginilmaydi.",
         reply_markup=main_menu(message.from_user.id),
         parse_mode="HTML"
     )
@@ -443,7 +457,7 @@ async def auto_promote_userbot(ch_id: int) -> tuple[bool, str]:
             can_manage_chat=False,
             can_post_messages=True,
             can_edit_messages=False,
-            can_delete_messages=False,
+            can_delete_messages=True,
             can_manage_video_chats=False,
             can_restrict_members=False,
             can_promote_members=False,
@@ -453,12 +467,12 @@ async def auto_promote_userbot(ch_id: int) -> tuple[bool, str]:
             can_edit_stories=False,
             can_delete_stories=False,
         )
-        return True, "✅ Premium emojilar uchun texnik profil avtomatik ulandi (faqat post yuborish huquqi bilan)."
+        return True, "✅ Premium emojilar uchun texnik profil avtomatik ulandi (xabar yuborish va o‘z postlarini o‘chirish huquqi bilan)."
     except Exception as e:
         print(f"[AUTO-PROMOTE] Xato ({ch_id}): {e}")
         return False, (
             "⚠️ Texnik profilni avtomatik ulab bo‘lmadi.\n"
-            "Botga <b>«Yangi adminlar qo‘shish»</b> va <b>«Taklif havolalari»</b> huquqlarini yoqing.\n"
+            "Botga <b>«Xabar yuborish»</b>, <b>«Xabarlarni o‘chirish»</b>, <b>«Yangi adminlar qo‘shish»</b> va <b>«Taklif havolalari»</b> huquqlarini yoqing.\n"
             "<i>Kanalingizga umuman teginilmaydi — batafsil: /yordam</i>"
         )
 
@@ -494,9 +508,10 @@ async def add_channel_start(message: Message, state: FSMContext):
     await message.answer(
         "1. Botni kanalingizga <b>admin</b> qiling va quyidagi huquqlarni yoqing:\n"
         "   • ✅ <b>Xabar yuborish</b>\n"
+        "   • ✅ <b>Xabarlarni o‘chirish</b> (faqat o‘zi yuborgan postlarni o‘chirish uchun)\n"
         "   • ✅ <b>Yangi adminlar qo‘shish</b>\n"
         "   • ✅ <b>Taklif havolalari</b>\n"
-        "   • ❌ <i>Qolgan barcha huquqlarni (o‘chirish, tahrirlash, bloklash) o‘chirib qo‘ying!</i>\n\n"
+        "   • ❌ <i>Qolgan barcha huquqlarni (tahrirlash, bloklash) o‘chirib qo‘ying!</i>\n\n"
         "2. Kanallaringizdan istalgan xabarlarni shu yerga <b>ketma-ket uzating (forward)</b>.\n"
         "3. Tugatgach pastdan <b>«Bekor qilish»</b> ni bosing.\n\n"
         "🔒 <i>Kanalingizga teginilmaydi! Batafsil: /yordam</i>",
@@ -723,7 +738,51 @@ async def clear_posts(message: Message, state: FSMContext):
     await message.answer("🗑 Barcha saqlangan postlar o‘chirildi.", reply_markup=main_menu(message.from_user.id))
 
 
-# ================= AVTO-POSTNI BOSHLASH =================
+# ================= 1-VARIANT: YUBORILGAN POSTLARNI BITTADA O‘CHIRISH =================
+@dp.message(F.text == "Yuborilganlarni o‘chirish")
+async def delete_sent_posts(message: Message, state: FSMContext):
+    await state.clear()
+    user_id = message.from_user.id
+
+    async with aiosqlite.connect(DB_NAME) as db:
+        rows = await (await db.execute(
+            "SELECT id, channel_id, message_id FROM sent_messages WHERE user_id = ?",
+            (user_id,)
+        )).fetchall()
+
+    if not rows:
+        return await message.answer(
+            "ℹ️ Hozircha o‘chirish uchun saqlangan yuborilgan postlar yo‘q.",
+            reply_markup=main_menu(user_id)
+        )
+
+    status_msg = await message.answer(f"⏳ <b>{len(rows)} ta</b> yuborilgan post kanallardan o‘chirilmoqda...", parse_mode="HTML")
+
+    deleted_count = 0
+    for row_id, ch_id, msg_id in rows:
+        try:
+            await userbot.delete_messages(ch_id, msg_id)
+            deleted_count += 1
+        except Exception:
+            try:
+                await bot.delete_message(chat_id=ch_id, message_id=msg_id)
+                deleted_count += 1
+            except Exception as e:
+                print(f"[DEL-SENT] Xato ({ch_id}, {msg_id}): {e}")
+        await asyncio.sleep(0.15)
+
+    async with aiosqlite.connect(DB_NAME) as db:
+        await db.execute("DELETE FROM sent_messages WHERE user_id = ?", (user_id,))
+        await db.commit()
+
+    await status_msg.edit_text(
+        f"✅ Tozalash yakunlandi!\n"
+        f"🗑 O‘chirildi: <b>{deleted_count} / {len(rows)} ta</b> post.",
+        parse_mode="HTML"
+    )
+
+
+# ================= AVTO-POSTNI BOSHLASH (2-VARIANT BILAN) =================
 @dp.message(F.text == "Avto-postni boshlash")
 async def start_broadcast_menu(message: Message, state: FSMContext):
     await state.clear()
@@ -770,11 +829,6 @@ async def get_count(message: Message, state: FSMContext):
 
 @dp.message(BotStates.set_start_time)
 async def get_start_time(message: Message, state: FSMContext):
-    data = await state.get_data()
-    interval_min = data["interval"]
-    send_count = data["count"]
-    user_id = message.from_user.id
-
     delay_seconds = 0
     if message.text and message.text.strip() != "0":
         try:
@@ -788,20 +842,47 @@ async def get_start_time(message: Message, state: FSMContext):
         except ValueError:
             return await message.answer("❌ Format xato! <code>0</code> yoki <code>23:45</code> ko‘rinishida yozing.", parse_mode="HTML")
 
-    await state.clear()
+    await state.update_data(delay_seconds=delay_seconds)
+    await state.set_state(BotStates.set_auto_delete)
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🗑 Ha, yangisi tushganda eskisi o‘chsin", callback_data="autodel_yes", style="danger")],
+        [InlineKeyboardButton(text="📌 Yo‘q, barcha postlar qolsin", callback_data="autodel_no", style="success")],
+    ])
     await message.answer(
-        f"✅ <b>Avto-post rejalashtirildi!</b>\n"
-        f"• Oraliq: {interval_min} daqiqa\n"
-        f"• Xabarlar soni: {send_count} ta\n"
-        f"• Boshlanishiga: {int(delay_seconds // 60)} daqiqa qoldi.",
-        reply_markup=main_menu(user_id),
+        "♻️ <b>Avto-o‘chirish rejimi:</b>\n\n"
+        "Har safar yangi post tashlanganda oldingi tashlangan post avtomatik o‘chib borsinmi?\n"
+        "<i>(Agar «Yo‘q» ni tanlasangiz ham, keyinchalik «Yuborilganlarni o‘chirish» tugmasi bilan bittada tozalashingiz mumkin.)</i>",
+        reply_markup=kb,
         parse_mode="HTML"
     )
 
-    asyncio.create_task(run_autopost(user_id, interval_min, send_count, delay_seconds))
+
+@dp.callback_query(BotStates.set_auto_delete, F.data.in_(["autodel_yes", "autodel_no"]))
+async def finish_autopost_setup(call: CallbackQuery, state: FSMContext):
+    auto_delete = (call.data == "autodel_yes")
+    data = await state.get_data()
+    interval_min = data["interval"]
+    send_count = data["count"]
+    delay_seconds = data["delay_seconds"]
+    user_id = call.from_user.id
+
+    await state.clear()
+    mode_text = "🗑 Eskisi avto-o‘chadi" if auto_delete else "📌 Barcha postlar qoladi"
+    await call.message.edit_text(
+        f"✅ <b>Avto-post rejalashtirildi!</b>\n"
+        f"• Oraliq: {interval_min} daqiqa\n"
+        f"• Xabarlar soni: {send_count} ta\n"
+        f"• Rejim: <b>{mode_text}</b>\n"
+        f"• Boshlanishiga: {int(delay_seconds // 60)} daqiqa qoldi.",
+        parse_mode="HTML"
+    )
+    await call.message.answer("Asosiy menyu:", reply_markup=main_menu(user_id))
+
+    asyncio.create_task(run_autopost(user_id, interval_min, send_count, delay_seconds, auto_delete))
 
 
-async def run_autopost(user_id: int, interval_min: int, send_count: int, delay_seconds: float):
+async def run_autopost(user_id: int, interval_min: int, send_count: int, delay_seconds: float, auto_delete: bool = False):
     if delay_seconds > 0:
         await asyncio.sleep(delay_seconds)
 
@@ -814,6 +895,7 @@ async def run_autopost(user_id: int, interval_min: int, send_count: int, delay_s
 
     ub_me = await userbot.get_me()
     bot_info = await bot.get_me()
+    prev_sent = []  # [(ch_id, msg_id), ...]
 
     for i in range(send_count):
         async with aiosqlite.connect(DB_NAME) as db:
@@ -821,6 +903,18 @@ async def run_autopost(user_id: int, interval_min: int, send_count: int, delay_s
         if user_id != ADMIN_ID and (not u_row or u_row[0] < int(time.time())):
             await bot.send_message(user_id, "⚠️ Obuna muddatingiz tugagani sababli avto-post to‘xtatildi.")
             break
+
+        # 2-variant: agar avto-o'chirish yoqilgan bo'lsa, oldingi postlarni o'chiramiz
+        if auto_delete and prev_sent:
+            for old_ch, old_mid in prev_sent:
+                try:
+                    await userbot.delete_messages(old_ch, old_mid)
+                except Exception:
+                    try:
+                        await bot.delete_message(chat_id=old_ch, message_id=old_mid)
+                    except Exception:
+                        pass
+            prev_sent = []
 
         from_chat, msg_id = posts[i % len(posts)]
 
@@ -834,9 +928,19 @@ async def run_autopost(user_id: int, interval_min: int, send_count: int, delay_s
             ub_msg = None
 
         if ub_msg:
+            now_ts = int(time.time())
             for ch_id in channels:
                 try:
-                    await userbot.send_message(ch_id, ub_msg)
+                    sent = await userbot.send_message(ch_id, ub_msg)
+                    if sent and sent.id:
+                        prev_sent.append((ch_id, sent.id))
+                        # 1-variant uchun bazaga saqlab boramiz
+                        async with aiosqlite.connect(DB_NAME) as db:
+                            await db.execute(
+                                "INSERT INTO sent_messages (user_id, channel_id, message_id, sent_at) VALUES (?, ?, ?, ?)",
+                                (user_id, ch_id, sent.id, now_ts)
+                            )
+                            await db.commit()
                     await asyncio.sleep(1.5)
                 except Exception as e:
                     print(f"[XATO] Userbot kanalga tashlashda xato ({ch_id}): {e}")
@@ -844,7 +948,12 @@ async def run_autopost(user_id: int, interval_min: int, send_count: int, delay_s
         if i < send_count - 1:
             await asyncio.sleep(interval_min * 60)
 
-    await bot.send_message(user_id, f"🏁 Avto-post yakunlandi! Jami {send_count} ta sikl bajarildi.")
+    await bot.send_message(
+        user_id,
+        f"🏁 Avto-post yakunlandi! Jami {send_count} ta sikl bajarildi.\n"
+        f"<i>Yuborilgan postlarni bittada o‘chirish uchun «Yuborilganlarni o‘chirish» tugmasini bosing.</i>",
+        parse_mode="HTML"
+    )
 
 
 # ================= ADMIN PANEL (FAQAT SIZGA OCHILADI) =================
