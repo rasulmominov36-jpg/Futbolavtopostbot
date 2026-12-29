@@ -909,10 +909,10 @@ async def card_message_handler(event):
     text = event.raw_text
     print(f"[@CardXabarBot] {text}")
 
-    if not any(w in text for w in ["+", "Kirim", "Popolnenie", "Пополнение"]):
+    if not any(w in text for w in ["+", "➕", "Perevod", "Kirim", "Popolnenie", "Пополнение"]):
         return
 
-    matches = re.findall(r'\+?\s*(\d[\d\s\.,]*)\s*(?:UZS|so\'m|сум)', text, re.IGNORECASE)
+    matches = re.findall(r'(?:\+|➕)\s*(\d[\d\s\.,]*)\s*(?:UZS|so\'m|сум)', text, re.IGNORECASE)
     if not matches:
         return
 
