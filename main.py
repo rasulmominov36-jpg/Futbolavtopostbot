@@ -19,6 +19,7 @@ from aiogram.types import (
 )
 from telethon import TelegramClient, events
 from telethon.tl.functions.messages import ImportChatInviteRequest
+from telethon.tl.types import MessageEntityCustomEmoji
 
 # ================= SOZLAMALAR =================
 BOT_TOKEN = "9298002719:AAEshCrGLZq-H2YB3uzUL74v6lgqiOnSMU4"
@@ -824,7 +825,7 @@ async def delete_channel(call: CallbackQuery):
     )
 
 
-# ================= KANAL POSTLARIGA AVTO-IMZO (PECHAT) QO‘YISH =================
+# ================= KANAL POSTLARIGA AVTO-IMZO (PECHAT) QO‘YISH (PREMIUM EMOJI BILAN) =================
 def has_foreign_link(text: str) -> bool:
     if not text:
         return False
@@ -837,38 +838,57 @@ async def auto_add_pechat(message: Message):
 
     async with aiosqlite.connect(DB_NAME) as db:
         row = await (await db.execute(
-            "SELECT pechat_text, pechat_enabled FROM channels WHERE channel_id = ? LIMIT 1",
+            "SELECT pechat_text, pechat_entities, pechat_enabled FROM channels WHERE channel_id = ? LIMIT 1",
             (ch_id,)
         )).fetchone()
 
     if not row:
         return
 
-    pechat_html, pechat_enabled = row
-    if not pechat_enabled or not pechat_html:
+    pechat_raw, pechat_entities_json, pechat_enabled = row
+    if not pechat_enabled or not pechat_raw:
         return
 
     plain_orig = message.text or message.caption or ""
     if has_foreign_link(plain_orig):
         return
 
-    orig_html = message.html_text or ""
-    if pechat_html in orig_html:
+    # HTML teglaridan toza matnni ajratib olamiz
+    clean_pechat = re.sub(r"<[^>]+>", "", pechat_raw)
+    if clean_pechat in plain_orig:
         return
 
-    new_html = f"{orig_html}\n\n{pechat_html}" if orig_html else pechat_html
+    # Asosiy post matni + 2 ta enter + pechat matni
+    prefix = f"{plain_orig}\n\n" if plain_orig else ""
+    new_text = prefix + clean_pechat
+    offset_shift = len(prefix.encode("utf-16-le")) // 2
+
+    # Telethon uchun Premium emoji entitylarini yig'amiz
+    tl_entities = []
+    if pechat_entities_json:
+        try:
+            for e in json.loads(pechat_entities_json):
+                if e.get("type") == "custom_emoji" and e.get("custom_emoji_id"):
+                    tl_entities.append(
+                        MessageEntityCustomEmoji(
+                            offset=int(e["offset"]) + offset_shift,
+                            length=int(e["length"]),
+                            document_id=int(e["custom_emoji_id"]),
+                        )
+                    )
+        except Exception as err:
+            print(f"[ENTITY-PARSE] Xato: {err}")
+
     try:
-        # Premium emojilar ishlashi uchun userbot orqali HTML formatda tahrirlaymiz
-        await userbot.edit_message(ch_id, message.message_id, new_html, parse_mode="html", link_preview=False)
+        await userbot.edit_message(
+            ch_id,
+            message.message_id,
+            new_text,
+            formatting_entities=tl_entities if tl_entities else None,
+            link_preview=False,
+        )
     except Exception as e:
         print(f"[AVTO-IMZO USERBOT] Xato ({ch_id}, {message.message_id}): {e}")
-        try:
-            if message.text:
-                await bot.edit_message_text(chat_id=ch_id, message_id=message.message_id, text=new_html, parse_mode="HTML", disable_web_page_preview=True)
-            else:
-                await bot.edit_message_caption(chat_id=ch_id, message_id=message.message_id, caption=new_html, parse_mode="HTML")
-        except Exception as e2:
-            print(f"[AVTO-IMZO BOT] Xato ({ch_id}, {message.message_id}): {e2}")
 
 
 # ================= POST QO‘SHISH VA TOZALASH =================
