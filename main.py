@@ -1,3 +1,21 @@
+Barcha aytgan o‘zgarishlaringni bitta qilib **`main.py`** ga kiritib qo‘ydim. Nimalar yangilandi:
+
+1. **4 ta obuna tarifi qo‘shildi:**
+* 3 kunlik — `30 000 so‘m`
+* 6 kunlik — `50 000 so‘m`
+* 10 kunlik — `90 000 so‘m`
+* 1 oylik (30 kun) — `290 000 so‘m`
+
+
+2. **Faol obunani ko‘rsatish:** Foydalanuvchida obuna bo‘lsa, `Obuna / To‘lov` tugmasini bosganda **hozir qaysi tarifda ekani** (`sub_plan` bazada saqlanadi) va **qaysi sanada tugashi** aniq chiqadi.
+3. **3 kunlik Yangi yil sovg‘asi to‘g‘rilandi:** `trial_used` ustunini va `/start` logikasini tekshiradigan qildim — yangi kirganlarga ham, bazada `trial_used = 0` bo‘lgan eski foydalanuvchilarga ham `3 kunlik` bepul obuna va `Yangi yil sovg‘asi (3 kun)` tarifi avtomatik beriladi.
+4. **Ketma-ket kanal va post qo‘shish:** Ham **kanallarni**, ham **postlarni (10 tagacha)** bir marta bosib ketma-ket tashlash mumkin (`state.clear()` olib tashlandi; limit to‘lganda o‘zi to‘xtaydi).
+5. **Birdaniga bir nechta kanal sotib olish:** `1 ta`, `3 ta`, `5 ta`, `10 ta`, `20 ta` qilib bitta to‘lov bilan sotib olish mumkin.
+6. **To‘lov summasidagi kichik qo‘shimcha:** `random.randint(1, 999)` o‘rniga **`random.randint(1, 99)`** qo‘yildi (masalan, `1015`, `50042` so‘m kabi kichik farq bilan chiqadi).
+
+Mana **to‘liq tayyor `main.py`** — `Ctrl + A` → `Ctrl + V` → `Ctrl + S` qilib GitHub'ga yukla (`Commit changes`):
+
+```python
 import asyncio
 import os
 import re
@@ -31,7 +49,14 @@ CARD_NUMBER = "5614 6835 8788 6177"
 CARD_OWNER = "RASULJON MOMINOV"
 CARD_BOT_USERNAME = "CardXabarBot"
 
-BASE_PRICE = 30000             # 3 kunlik pullik obuna narxi
+# Obuna tariflari: kalit -> (nomi, kunlar, narx)
+SUB_PLANS = {
+    "sub_3":  ("3 kunlik tarif", 3, 30000),
+    "sub_6":  ("6 kunlik tarif", 6, 50000),
+    "sub_10": ("10 kunlik tarif", 10, 90000),
+    "sub_30": ("1 oylik tarif", 30, 290000),
+}
+
 EXTRA_CHANNEL_PRICE = 1000     # 6-kanaldan boshlab har bir qo'shimcha kanal narxi
 FREE_CHANNELS_LIMIT = 5        # Har bir obunachiga 5 ta tekin kanal
 TRIAL_DAYS = 3                 # Yangi kirganlarga Yangi yil uchun 3 kun bepul
@@ -81,7 +106,8 @@ async def init_db():
                 user_id INTEGER PRIMARY KEY,
                 sub_until INTEGER DEFAULT 0,
                 extra_channels INTEGER DEFAULT 0,
-                trial_used INTEGER DEFAULT 0
+                trial_used INTEGER DEFAULT 0,
+                sub_plan TEXT DEFAULT ''
             )
         """)
         await db.execute("""
@@ -118,6 +144,7 @@ async def init_db():
 
         for col_def in [
             "ALTER TABLE users ADD COLUMN trial_used INTEGER DEFAULT 0",
+            "ALTER TABLE users ADD COLUMN sub_plan TEXT DEFAULT ''",
             "ALTER TABLE posts ADD COLUMN msg_type TEXT",
             "ALTER TABLE posts ADD COLUMN text_content TEXT",
             "ALTER TABLE posts ADD COLUMN entities_json TEXT",
@@ -135,7 +162,7 @@ async def create_unique_payment(user_id: int, base_amount: int, pay_type: str) -
         expire = int(time.time()) - 1200
         await db.execute("DELETE FROM payments WHERE status = 'pending' AND created_at < ?", (expire,))
         while True:
-            amount = base_amount + random.randint(1, 999)
+            amount = base_amount + random.randint(1, 99)
             cur = await db.execute("SELECT 1 FROM payments WHERE amount = ? AND status = 'pending'", (amount,))
             if not await cur.fetchone():
                 await db.execute(
@@ -211,13 +238,14 @@ async def cmd_start(message: Message, state: FSMContext):
     gift_text = ""
 
     async with aiosqlite.connect(DB_NAME) as db:
-        cur = await db.execute("SELECT trial_used FROM users WHERE user_id = ?", (user_id,))
+        cur = await db.execute("SELECT sub_until, trial_used FROM users WHERE user_id = ?", (user_id,))
         row = await cur.fetchone()
+        trial_until = now + (TRIAL_DAYS * 24 * 60 * 60)
+
         if not row:
-            trial_until = now + (TRIAL_DAYS * 24 * 60 * 60)
             await db.execute(
-                "INSERT INTO users (user_id, sub_until, extra_channels, trial_used) VALUES (?, ?, 0, 1)",
-                (user_id, trial_until)
+                "INSERT INTO users (user_id, sub_until, extra_channels, trial_used, sub_plan) VALUES (?, ?, 0, 1, ?)",
+                (user_id, trial_until, "Yangi yil sovg‘asi (3 kun)")
             )
             await db.commit()
             left_dt = datetime.fromtimestamp(trial_until).strftime("%d.%m.%Y %H:%M")
@@ -225,14 +253,15 @@ async def cmd_start(message: Message, state: FSMContext):
                 f"🎄 <b>Yangi yil sovg‘asi!</b> Sizga <b>{TRIAL_DAYS} kunlik BEPUL</b> sinov obunasi berildi "
                 f"(<b>{left_dt}</b> gacha)!\n\n"
             )
-        elif row[0] == 0:
-            trial_until = now + (TRIAL_DAYS * 24 * 60 * 60)
+        elif (row[1] or 0) == 0:
+            current_until = row[0] or 0
+            new_until = max(current_until, trial_until)
             await db.execute(
-                "UPDATE users SET sub_until = CASE WHEN sub_until < ? THEN ? ELSE sub_until END, trial_used = 1 WHERE user_id = ?",
-                (trial_until, trial_until, user_id)
+                "UPDATE users SET sub_until = ?, trial_used = 1, sub_plan = ? WHERE user_id = ?",
+                (new_until, "Yangi yil sovg‘asi (3 kun)", user_id)
             )
             await db.commit()
-            left_dt = datetime.fromtimestamp(trial_until).strftime("%d.%m.%Y %H:%M")
+            left_dt = datetime.fromtimestamp(new_until).strftime("%d.%m.%Y %H:%M")
             gift_text = (
                 f"🎄 <b>Yangi yil sovg‘asi!</b> Sizga <b>{TRIAL_DAYS} kunlik BEPUL</b> sinov obunasi berildi "
                 f"(<b>{left_dt}</b> gacha)!\n\n"
@@ -241,7 +270,11 @@ async def cmd_start(message: Message, state: FSMContext):
     await message.answer(
         f"⚽️ <b>Futbol kanallar uchun avto-post botga xush kelibsiz!</b>\n\n"
         f"{gift_text}"
-        f"• 3 kunlik tarif: <b>30 000 so‘m</b> ({FREE_CHANNELS_LIMIT} tagacha kanal bepul)\n"
+        f"💎 <b>Obuna tariflari ({FREE_CHANNELS_LIMIT} tagacha kanal bepul):</b>\n"
+        f"• 3 kunlik tarif: <b>30 000 so‘m</b>\n"
+        f"• 6 kunlik tarif: <b>50 000 so‘m</b>\n"
+        f"• 10 kunlik tarif: <b>90 000 so‘m</b>\n"
+        f"• 1 oylik tarif: <b>290 000 so‘m</b>\n\n"
         f"• 6-kanaldan boshlab har biri: <b>{EXTRA_CHANNEL_PRICE:,} so‘m</b>\n"
         f"• 10 xil post (Premium emojilar saqlanadi, 'uzatilgan' yozuvi chiqmaydi)\n"
         f"• 30 tagacha xabar avtomatik tashlash\n\n"
@@ -265,11 +298,12 @@ async def cmd_help(message: Message, state: FSMContext):
         "   ✅ <b>Yangi adminlar qo‘shish</b> (Premium texnik profilni avtomatik ulash uchun)\n"
         "   ✅ <b>Taklif havolalari</b> (yopiq kanallar uchun)\n"
         "   ❌ <i>Qolgan barcha huquqlarni (o‘chirish, tahrirlash, bloklash) o‘chirib qo‘ying!</i>\n"
-        "• Botda <b>«Kanal qo‘shish»</b> tugmasini bosing va kanalingizdan istalgan 1 ta xabarni shu yerga uzating (forward).\n\n"
+        "• Botda <b>«Kanal qo‘shish»</b> tugmasini bosing va kanallaringizdan xabarlarni ketma-ket uzating (forward).\n"
+        "• Tugatgach pastdan <b>«Bekor qilish»</b> ni bosing.\n\n"
         "<b>2-qadam: Post tayyorlash («Post qo‘shish (10 tagacha)»)</b>\n"
         "• Botda <b>«Post qo‘shish»</b> tugmasini bosing.\n"
-        "• Matn, rasm, video yoki <b>Premium emojili</b> postingizni botga tashlang.\n"
-        "• Xohlasangiz 10 tagacha har xil post saqlab qo‘yishingiz mumkin.\n\n"
+        "• Matn, rasm, video yoki <b>Premium emojili</b> postlaringizni ketma-ket tashlang (10 tagacha).\n"
+        "• Tugatgach pastdan <b>«Bekor qilish»</b> ni bosing.\n\n"
         "<b>3-qadam: Avto-postni ishga tushirish («Avto-postni boshlash»)</b>\n"
         "• Oraliq vaqtni daqiqada yozing (masalan: <code>5</code>).\n"
         "• Jami nechta xabar tashlashni yozing (1 dan 30 gacha).\n"
@@ -277,6 +311,7 @@ async def cmd_help(message: Message, state: FSMContext):
         "• Tayyor! Bot barcha ulangan kanallaringizga postlarni <b>'uzatilgan' yozuvisiz</b> va Premium emojilari bilan avtomatik tashlaydi.\n\n"
         "<b>4-qadam: Obuna va kanallar («Obuna / To‘lov»)</b>\n"
         "• Yangi kirganlarga <b>3 kunlik bepul</b> sinov beriladi.\n"
+        "• Tariflar: 3 kun (30 000), 6 kun (50 000), 10 kun (90 000), 1 oy (290 000).\n"
         "• 5 tagacha kanal — <b>bepul</b>.\n"
         "• 6-kanaldan boshlab har biri — <b>1 000 so‘m</b>.\n"
         "• To‘lov ko‘rsatilgan aniq summada qilinishi bilan bot avtomatik faollashtiradi.\n\n"
@@ -304,35 +339,89 @@ async def show_sub(message: Message, state: FSMContext):
         )
 
     async with aiosqlite.connect(DB_NAME) as db:
-        cur = await db.execute("SELECT sub_until, extra_channels FROM users WHERE user_id = ?", (user_id,))
+        cur = await db.execute(
+            "SELECT sub_until, extra_channels, sub_plan FROM users WHERE user_id = ?",
+            (user_id,)
+        )
         row = await cur.fetchone()
+
     now = int(time.time())
     if row and row[0] > now:
         left = datetime.fromtimestamp(row[0]).strftime("%d.%m.%Y %H:%M")
-        status_text = f"✅ Obunangiz faol (<b>{left}</b> gacha)"
+        plan_name = row[2] if row[2] else "Faol obuna"
+        status_text = (
+            f"✅ <b>Siz hozirda «{plan_name}» dasiz!</b>\n"
+            f"📅 Tugash sanasi: <b>{left}</b>"
+        )
     else:
-        status_text = "❌ Obunangiz faol emas"
+        status_text = "❌ <b>Sizda hozircha faol obuna yo‘q.</b>"
 
     extra = row[1] if row else 0
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="3 kunlik obuna (30 000 so‘m)", callback_data="pay_sub", style="success", icon_custom_emoji_id=EMOJI_STAR)],
-        [InlineKeyboardButton(text=f"+1 ta qo‘shimcha kanal ({EXTRA_CHANNEL_PRICE:,} so‘m)", callback_data="pay_channel", style="primary", icon_custom_emoji_id=EMOJI_PLUS)]
+        [
+            InlineKeyboardButton(text="3 kun — 30 000 so‘m", callback_data="pay_sub_3", style="success", icon_custom_emoji_id=EMOJI_STAR),
+            InlineKeyboardButton(text="6 kun — 50 000 so‘m", callback_data="pay_sub_6", style="success", icon_custom_emoji_id=EMOJI_STAR),
+        ],
+        [
+            InlineKeyboardButton(text="10 kun — 90 000 so‘m", callback_data="pay_sub_10", style="primary", icon_custom_emoji_id=EMOJI_STAR),
+            InlineKeyboardButton(text="1 oy — 290 000 so‘m", callback_data="pay_sub_30", style="danger", icon_custom_emoji_id=EMOJI_STAR),
+        ],
+        [
+            InlineKeyboardButton(
+                text=f"Qo‘shimcha kanal sotib olish ({EXTRA_CHANNEL_PRICE:,} so‘m/dona)",
+                callback_data="choose_ch_count",
+                style="primary",
+                icon_custom_emoji_id=EMOJI_PLUS
+            )
+        ]
     ])
     await message.answer(
         f"{status_text}\n"
-        f"Jami kanal limiti: <b>{FREE_CHANNELS_LIMIT + extra} ta</b> ({FREE_CHANNELS_LIMIT} tekin + {extra} qo‘shimcha)",
+        f"Jami kanal limiti: <b>{FREE_CHANNELS_LIMIT + extra} ta</b> ({FREE_CHANNELS_LIMIT} tekin + {extra} qo‘shimcha)\n\n"
+        f"Obunani uzaytirish yoki qo‘shimcha kanal olish uchun pastdan tanlang:",
         reply_markup=kb,
         parse_mode="HTML"
     )
 
 
-@dp.callback_query(F.data.in_(["pay_sub", "pay_channel"]))
+@dp.callback_query(F.data == "choose_ch_count")
+async def choose_ch_count(call: CallbackQuery):
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=f"1 ta ({EXTRA_CHANNEL_PRICE * 1:,} so‘m)", callback_data="pay_ch_1", style="primary"),
+            InlineKeyboardButton(text=f"3 ta ({EXTRA_CHANNEL_PRICE * 3:,} so‘m)", callback_data="pay_ch_3", style="primary"),
+        ],
+        [
+            InlineKeyboardButton(text=f"5 ta ({EXTRA_CHANNEL_PRICE * 5:,} so‘m)", callback_data="pay_ch_5", style="success"),
+            InlineKeyboardButton(text=f"10 ta ({EXTRA_CHANNEL_PRICE * 10:,} so‘m)", callback_data="pay_ch_10", style="success"),
+        ],
+        [
+            InlineKeyboardButton(text=f"20 ta ({EXTRA_CHANNEL_PRICE * 20:,} so‘m)", callback_data="pay_ch_20", style="danger"),
+        ]
+    ])
+    await call.message.edit_text(
+        "➕ <b>Nechta qo‘shimcha kanal sotib olmoqchisiz?</b>\n\nKerakli miqdorni tanlang:",
+        reply_markup=kb,
+        parse_mode="HTML"
+    )
+
+
+@dp.callback_query(F.data.startswith("pay_sub_"))
+@dp.callback_query(F.data.startswith("pay_ch_"))
 async def process_payment(call: CallbackQuery):
-    pay_type = "sub" if call.data == "pay_sub" else "channel"
-    base = BASE_PRICE if pay_type == "sub" else EXTRA_CHANNEL_PRICE
+    if call.data.startswith("pay_sub_"):
+        plan_key = call.data.replace("pay_", "")  # sub_3, sub_6, sub_10, sub_30
+        plan_name, _, base = SUB_PLANS[plan_key]
+        pay_type = plan_key
+        title = plan_name
+    else:
+        ch_qty = int(call.data.replace("pay_ch_", ""))
+        pay_type = f"channel_{ch_qty}"
+        base = EXTRA_CHANNEL_PRICE * ch_qty
+        title = f"+{ch_qty} ta qo‘shimcha kanal"
+
     amount = await create_unique_payment(call.from_user.id, base, pay_type)
 
-    title = "3 kunlik obuna" if pay_type == "sub" else "+1 ta qo‘shimcha kanal"
     await call.message.edit_text(
         f"💳 <b>Avto-to‘lov ({title})</b>\n\n"
         f"Quyidagi kartaga <b>AYNAN</b> ko‘rsatilgan summani o‘tkazing:\n\n"
@@ -392,7 +481,7 @@ async def auto_promote_userbot(ch_id: int) -> tuple[bool, str]:
         )
 
 
-# ================= KANAL QO‘SHISH VA O‘CHIRISH =================
+# ================= KANAL QO‘SHISH (KETMA-KET) VA O‘CHIRISH =================
 @dp.message(F.text == "Kanal qo‘shish")
 async def add_channel_start(message: Message, state: FSMContext):
     await state.clear()
@@ -404,10 +493,12 @@ async def add_channel_start(message: Message, state: FSMContext):
             c_cur = await db.execute("SELECT COUNT(*) FROM channels WHERE user_id = ?", (user_id,))
             c_count = (await c_cur.fetchone())[0]
 
-        if not u_row or u_row[0] < int(time.time()):
+        has_sub = u_row and u_row[0] >= int(time.time())
+        has_extra = u_row and u_row[1] > 0
+        if not has_sub and not has_extra:
             return await message.answer("❌ Avval obuna sotib oling! («Obuna / To‘lov»)", reply_markup=main_menu(user_id))
 
-        allowed = FREE_CHANNELS_LIMIT + u_row[1]
+        allowed = FREE_CHANNELS_LIMIT + (u_row[1] if u_row else 0)
         if c_count >= allowed:
             return await message.answer(
                 f"⚠️ Sizda <b>{allowed} ta</b> kanal limiti to‘ldi.\n"
@@ -424,7 +515,8 @@ async def add_channel_start(message: Message, state: FSMContext):
         "   • ✅ <b>Yangi adminlar qo‘shish</b>\n"
         "   • ✅ <b>Taklif havolalari</b>\n"
         "   • ❌ <i>Qolgan barcha huquqlarni (o‘chirish, tahrirlash, bloklash) o‘chirib qo‘ying!</i>\n\n"
-        "2. Kanalingizdan istalgan bitta xabarni shu yerga <b>uzating (forward)</b>.\n\n"
+        "2. Kanallaringizdan istalgan xabarlarni shu yerga <b>ketma-ket uzating (forward)</b>.\n"
+        "3. Tugatgach pastdan <b>«Bekor qilish»</b> ni bosing.\n\n"
         "🔒 <i>Kanalingizga teginilmaydi! Batafsil: /yordam</i>",
         reply_markup=cancel_menu(),
         parse_mode="HTML"
@@ -433,32 +525,60 @@ async def add_channel_start(message: Message, state: FSMContext):
 
 @dp.message(BotStates.add_channel)
 async def add_channel_finish(message: Message, state: FSMContext):
+    user_id = message.from_user.id
+
     if not message.forward_from_chat or message.forward_from_chat.type != "channel":
-        return await message.answer("❌ Iltimos, aynan kanaldan xabar uzating! (Yoki pastdan «Bekor qilish» ni bosing)")
+        return await message.answer("❌ Iltimos, aynan kanaldan xabar uzating! (Tugatgach «Bekor qilish» ni bosing)")
 
     ch_id = message.forward_from_chat.id
     title = message.forward_from_chat.title
 
+    async with aiosqlite.connect(DB_NAME) as db:
+        exists = await (await db.execute(
+            "SELECT 1 FROM channels WHERE user_id = ? AND channel_id = ?",
+            (user_id, ch_id)
+        )).fetchone()
+        if exists:
+            return await message.answer(
+                f"⚠️ <b>{title}</b> kanali allaqachon qo‘shilgan! Boshqa kanaldan xabar uzating.",
+                parse_mode="HTML"
+            )
+
+        if user_id != ADMIN_ID:
+            u_row = await (await db.execute("SELECT sub_until, extra_channels FROM users WHERE user_id = ?", (user_id,))).fetchone()
+            c_count = (await (await db.execute("SELECT COUNT(*) FROM channels WHERE user_id = ?", (user_id,))).fetchone())[0]
+            allowed = FREE_CHANNELS_LIMIT + (u_row[1] if u_row else 0)
+            if c_count >= allowed:
+                await state.clear()
+                return await message.answer(
+                    f"⚠️ Sizda <b>{allowed} ta</b> kanal limiti to‘ldi!\n"
+                    f"«Obuna / To‘lov» bo‘limidan qo‘shimcha kanal sotib olishingiz mumkin.",
+                    reply_markup=main_menu(user_id),
+                    parse_mode="HTML"
+                )
+
     try:
         member = await bot.get_chat_member(ch_id, (await bot.get_me()).id)
         if member.status not in ["administrator", "creator"]:
-            return await message.answer("❌ Bot bu kanalda admin emas!")
+            return await message.answer(f"❌ Bot <b>{title}</b> kanalida admin emas! Admin qilib qayta forward qiling.", parse_mode="HTML")
     except Exception:
-        return await message.answer("❌ Botni avval kanalga admin qilib qo‘shing!")
+        return await message.answer(f"❌ Botni avval <b>{title}</b> kanaliga admin qilib qo‘shing!", parse_mode="HTML")
 
     _, promo_status = await auto_promote_userbot(ch_id)
 
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute(
             "INSERT INTO channels (user_id, channel_id, title) VALUES (?, ?, ?)",
-            (message.from_user.id, ch_id, title)
+            (user_id, ch_id, title)
         )
         await db.commit()
+        total_now = (await (await db.execute("SELECT COUNT(*) FROM channels WHERE user_id = ?", (user_id,))).fetchone())[0]
 
-    await state.clear()
     await message.answer(
-        f"✅ <b>{title}</b> kanali muvaffaqiyatli qo‘shildi!\n\n{promo_status}",
-        reply_markup=main_menu(message.from_user.id),
+        f"✅ <b>{title}</b> qo‘shildi! (Jami: {total_now} ta)\n"
+        f"{promo_status}\n\n"
+        f"➡️ Yana kanal qo‘shmoqchi bo‘lsangiz, keyingi kanaldan xabar uzating.\n"
+        f"Tugatgach pastdan <b>«Bekor qilish»</b> ni bosing.",
         parse_mode="HTML"
     )
 
@@ -524,7 +644,7 @@ def entities_to_json(entities) -> str:
     return json.dumps([e.model_dump(mode="json") for e in entities])
 
 
-# ================= POST QO‘SHISH =================
+# ================= POST QO‘SHISH (KETMA-KET) =================
 @dp.message(F.text == "Post qo‘shish (10 tagacha)")
 async def add_post_start(message: Message, state: FSMContext):
     await state.clear()
@@ -540,8 +660,8 @@ async def add_post_start(message: Message, state: FSMContext):
     await state.set_state(BotStates.add_post)
     await message.answer(
         f"Hozirda <b>{count}/{MAX_POSTS}</b> ta post saqlangan.\n\n"
-        f"Postni (matn, rasm, video, premium emojilar bilan) shu yerga tashlang.\n"
-        f"Bot uni <b>userbot (Premium akkaunt)</b> orqali kanalga asl holicha tashlaydi!",
+        f"Postlarni (matn, rasm, video, premium emojilar bilan) shu yerga <b>ketma-ket</b> tashlang.\n"
+        f"Tugatgach pastdan <b>«Bekor qilish»</b> ni bosing!",
         reply_markup=cancel_menu(),
         parse_mode="HTML"
     )
@@ -549,6 +669,18 @@ async def add_post_start(message: Message, state: FSMContext):
 
 @dp.message(BotStates.add_post)
 async def add_post_finish(message: Message, state: FSMContext):
+    user_id = message.from_user.id
+
+    async with aiosqlite.connect(DB_NAME) as db:
+        count = (await (await db.execute("SELECT COUNT(*) FROM posts WHERE user_id = ?", (user_id,))).fetchone())[0]
+        if count >= MAX_POSTS:
+            await state.clear()
+            return await message.answer(
+                f"⚠️ Maksimal <b>{MAX_POSTS}/{MAX_POSTS}</b> ta post to‘ldi! Endi «Avto-postni boshlash» ni bosing.",
+                reply_markup=main_menu(user_id),
+                parse_mode="HTML"
+            )
+
     msg_type = "raw_copy"
     text_content = None
     entities_json = ""
@@ -574,24 +706,29 @@ async def add_post_finish(message: Message, state: FSMContext):
             """INSERT INTO posts
                (user_id, from_chat_id, message_id, msg_type, text_content, entities_json, file_id)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (message.from_user.id, message.chat.id, message.message_id,
+            (user_id, message.chat.id, message.message_id,
              msg_type, text_content, entities_json, file_id)
         )
         await db.commit()
+        new_count = (await (await db.execute("SELECT COUNT(*) FROM posts WHERE user_id = ?", (user_id,))).fetchone())[0]
 
     check_entities = message.caption_entities or message.entities
     has_custom_emoji = bool(check_entities and any(e.type == "custom_emoji" for e in check_entities))
+    emoji_note = " (Premium emoji aniqlandi 🎉)" if has_custom_emoji else ""
 
-    await state.clear()
-    if has_custom_emoji:
+    if new_count >= MAX_POSTS:
+        await state.clear()
         await message.answer(
-            "✅ Post saqlandi! Premium emoji(lar) aniqlandi — kanalga asl holicha tushadi. 🎉",
-            reply_markup=main_menu(message.from_user.id)
+            f"✅ Post saqlandi{emoji_note}! Jami: <b>{new_count}/{MAX_POSTS}</b> ta.\n"
+            f"Limit to‘ldi — endi <b>«Avto-postni boshlash»</b> tugmasini bosishingiz mumkin.",
+            reply_markup=main_menu(user_id),
+            parse_mode="HTML"
         )
     else:
         await message.answer(
-            "✅ Post saqlandi!",
-            reply_markup=main_menu(message.from_user.id)
+            f"✅ Post saqlandi{emoji_note}! (<b>{new_count}/{MAX_POSTS}</b>)\n"
+            f"➡️ Yana post tashlang yoki tugatgan bo‘lsangiz <b>«Bekor qilish»</b> ni bosing.",
+            parse_mode="HTML"
         )
 
 
@@ -775,7 +912,13 @@ async def adm_payments(call: CallbackQuery):
         lines = []
         for uid, amt, ptype, ts in rows:
             dt = datetime.fromtimestamp(ts).strftime("%d.%m %H:%M")
-            label = "Obuna" if ptype == "sub" else "+1 kanal"
+            if ptype in SUB_PLANS:
+                label = SUB_PLANS[ptype][0]
+            elif ptype.startswith("channel_"):
+                qty = ptype.replace("channel_", "")
+                label = f"+{qty} kanal"
+            else:
+                label = "Obuna"
             lines.append(f"• <code>{uid}</code> | <b>{amt}</b> so‘m ({label}) | {dt}")
         text = "💰 <b>Oxirgi 10 ta to‘lov:</b>\n\n" + "\n".join(lines)
 
@@ -800,7 +943,7 @@ async def adm_give_sub_get_id(message: Message, state: FSMContext):
         return await message.answer("❌ Iltimos, faqat raqamlardan iborat ID yuboring.")
     await state.update_data(target_id=int(message.text))
     await state.set_state(BotStates.admin_give_sub_days)
-    await message.answer("📅 Necha <b>kunlik</b> obuna bermoqchisiz? (masalan: <code>3</code>, <code>7</code>, <code>30</code>):", parse_mode="HTML")
+    await message.answer("📅 Necha <b>kunlik</b> obuna bermoqchisiz? (masalan: <code>3</code>, <code>6</code>, <code>10</code>, <code>30</code>):", parse_mode="HTML")
 
 
 @dp.message(BotStates.admin_give_sub_days)
@@ -811,15 +954,16 @@ async def adm_give_sub_finish(message: Message, state: FSMContext):
     target_id = data["target_id"]
     days = int(message.text)
     now = int(time.time())
+    plan_label = f"Admin sovg‘asi ({days} kun)"
 
     async with aiosqlite.connect(DB_NAME) as db:
         u_row = await (await db.execute("SELECT sub_until FROM users WHERE user_id = ?", (target_id,))).fetchone()
         base_time = u_row[0] if u_row and u_row[0] > now else now
         new_until = base_time + (days * 24 * 60 * 60)
         await db.execute(
-            "INSERT INTO users (user_id, sub_until, trial_used) VALUES (?, ?, 1) "
-            "ON CONFLICT(user_id) DO UPDATE SET sub_until = ?",
-            (target_id, new_until, new_until)
+            "INSERT INTO users (user_id, sub_until, trial_used, sub_plan) VALUES (?, ?, 1, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET sub_until = ?, sub_plan = ?",
+            (target_id, new_until, plan_label, new_until, plan_label)
         )
         await db.commit()
 
@@ -933,22 +1077,32 @@ async def card_message_handler(event):
         pay_id, user_id, pay_type = row
         await db.execute("UPDATE payments SET status = 'paid' WHERE id = ?", (pay_id,))
 
-        if pay_type == "sub":
+        if pay_type in SUB_PLANS:
+            plan_name, days, _ = SUB_PLANS[pay_type]
             now = int(time.time())
             u_row = await (await db.execute("SELECT sub_until FROM users WHERE user_id = ?", (user_id,))).fetchone()
             base_time = u_row[0] if u_row and u_row[0] > now else now
-            new_until = base_time + (3 * 24 * 60 * 60)
+            new_until = base_time + (days * 24 * 60 * 60)
             await db.execute(
-                "INSERT INTO users (user_id, sub_until, trial_used) VALUES (?, ?, 1) "
-                "ON CONFLICT(user_id) DO UPDATE SET sub_until = ?",
-                (user_id, new_until, new_until)
+                "INSERT INTO users (user_id, sub_until, trial_used, sub_plan) VALUES (?, ?, 1, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET sub_until = ?, sub_plan = ?",
+                (user_id, new_until, plan_name, new_until, plan_name)
             )
-            msg = f"✅ <b>To‘lovingiz ({paid_amount} so‘m) qabul qilindi!</b>\nSizga <b>3 kunlik obuna</b> faollashtirildi."
-            adm_note = f"💰 Yangi to‘lov: <code>{user_id}</code> — <b>{paid_amount} so‘m</b> (3 kunlik obuna)"
+            left_dt = datetime.fromtimestamp(new_until).strftime("%d.%m.%Y %H:%M")
+            msg = (
+                f"✅ <b>To‘lovingiz ({paid_amount} so‘m) qabul qilindi!</b>\n"
+                f"Sizga <b>{plan_name}</b> faollashtirildi (<b>{left_dt}</b> gacha)."
+            )
+            adm_note = f"💰 Yangi to‘lov: <code>{user_id}</code> — <b>{paid_amount} so‘m</b> ({plan_name})"
         else:
-            await db.execute("UPDATE users SET extra_channels = extra_channels + 1 WHERE user_id = ?", (user_id,))
-            msg = f"✅ <b>To‘lovingiz ({paid_amount} so‘m) qabul qilindi!</b>\nKanal limitingizga <b>+1 ta qo‘shimcha kanal</b> qo‘shildi."
-            adm_note = f"💰 Yangi to‘lov: <code>{user_id}</code> — <b>{paid_amount} so‘m</b> (+1 kanal)"
+            ch_qty = int(pay_type.replace("channel_", "")) if pay_type.startswith("channel_") else 1
+            await db.execute("INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,))
+            await db.execute("UPDATE users SET extra_channels = extra_channels + ? WHERE user_id = ?", (ch_qty, user_id))
+            msg = (
+                f"✅ <b>To‘lovingiz ({paid_amount} so‘m) qabul qilindi!</b>\n"
+                f"Kanal limitingizga <b>+{ch_qty} ta qo‘shimcha kanal</b> qo‘shildi."
+            )
+            adm_note = f"💰 Yangi to‘lov: <code>{user_id}</code> — <b>{paid_amount} so‘m</b> (+{ch_qty} kanal)"
 
         await db.commit()
         await bot.send_message(user_id, msg, parse_mode="HTML")
@@ -982,3 +1136,5 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+```
