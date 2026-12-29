@@ -1,21 +1,3 @@
-Barcha aytgan o‘zgarishlaringni bitta qilib **`main.py`** ga kiritib qo‘ydim. Nimalar yangilandi:
-
-1. **4 ta obuna tarifi qo‘shildi:**
-* 3 kunlik — `30 000 so‘m`
-* 6 kunlik — `50 000 so‘m`
-* 10 kunlik — `90 000 so‘m`
-* 1 oylik (30 kun) — `290 000 so‘m`
-
-
-2. **Faol obunani ko‘rsatish:** Foydalanuvchida obuna bo‘lsa, `Obuna / To‘lov` tugmasini bosganda **hozir qaysi tarifda ekani** (`sub_plan` bazada saqlanadi) va **qaysi sanada tugashi** aniq chiqadi.
-3. **3 kunlik Yangi yil sovg‘asi to‘g‘rilandi:** `trial_used` ustunini va `/start` logikasini tekshiradigan qildim — yangi kirganlarga ham, bazada `trial_used = 0` bo‘lgan eski foydalanuvchilarga ham `3 kunlik` bepul obuna va `Yangi yil sovg‘asi (3 kun)` tarifi avtomatik beriladi.
-4. **Ketma-ket kanal va post qo‘shish:** Ham **kanallarni**, ham **postlarni (10 tagacha)** bir marta bosib ketma-ket tashlash mumkin (`state.clear()` olib tashlandi; limit to‘lganda o‘zi to‘xtaydi).
-5. **Birdaniga bir nechta kanal sotib olish:** `1 ta`, `3 ta`, `5 ta`, `10 ta`, `20 ta` qilib bitta to‘lov bilan sotib olish mumkin.
-6. **To‘lov summasidagi kichik qo‘shimcha:** `random.randint(1, 999)` o‘rniga **`random.randint(1, 99)`** qo‘yildi (masalan, `1015`, `50042` so‘m kabi kichik farq bilan chiqadi).
-
-Mana **to‘liq tayyor `main.py`** — `Ctrl + A` → `Ctrl + V` → `Ctrl + S` qilib GitHub'ga yukla (`Commit changes`):
-
-```python
 import asyncio
 import os
 import re
@@ -410,7 +392,7 @@ async def choose_ch_count(call: CallbackQuery):
 @dp.callback_query(F.data.startswith("pay_ch_"))
 async def process_payment(call: CallbackQuery):
     if call.data.startswith("pay_sub_"):
-        plan_key = call.data.replace("pay_", "")  # sub_3, sub_6, sub_10, sub_30
+        plan_key = call.data.replace("pay_", "")
         plan_name, _, base = SUB_PLANS[plan_key]
         pay_type = plan_key
         title = plan_name
@@ -1136,5 +1118,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-```
